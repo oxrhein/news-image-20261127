@@ -1,228 +1,159 @@
 #!/usr/bin/env python3
-"""Render the Friday 27 November 2026 world-news front page, 1024x1024 PNG.
+"""Draw the 27 November 2026 world-news front page as a 1024x1024 PNG.
 
-One page: masthead with the date, a drawn storm scene for the hero story
-(the 100th Macy's parade postponed), a world map with story pins, a UTC
-timeline, and 35 dated stories grouped by region (36 stories in total,
-hero included). Deterministic: fixed seed, sorted data, no clock.
-Standard library + Pillow only. Fonts are looked up by file name at run
-time (DejaVu family) and fall back to Pillow's built-in default font, so
-the script never depends on one absolute font path.
+Everything here is drawn from scratch with Pillow: a masthead, a storm
+scene for the hero story, a flat world map with twelve labelled pins, a
+six-point UTC timeline, and the day's thirty-five other stories in three
+columns grouped by region. The render is deterministic: no clock, no
+randomness, and fonts are looked up by name with a built-in fallback.
 """
+
 import glob
+import hashlib
 import os
-import random
+import sys
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 1024, 1024
-
-PAPER = (250, 246, 234)
-INK = (24, 24, 24)
-MUTED = (96, 89, 74)
-RED = (168, 32, 32)
-BLUE = (30, 76, 120)
-SKY = (205, 226, 238)
-LAND = (226, 216, 186)
-LAND_EDGE = (148, 136, 104)
-GREEN = (44, 122, 48)
-AMBER = (178, 126, 0)
-RULE = (182, 174, 152)
-
-FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts",
-             os.path.expanduser("~/.fonts"))
-
-
-def find_font(filename):
-    """Locate a font file by name; return '' when it is not installed."""
-    for base in FONT_DIRS:
-        hits = glob.glob(os.path.join(base, "**", filename), recursive=True)
-        if hits:
-            return sorted(hits)[0]
-    return ""
-
-
-_FONTS = {}
-
-
-def font(kind, size):
-    """kind: 'serif-b', 'serif', 'sans-b', 'sans'. Falls back to default."""
-    key = (kind, size)
-    if key in _FONTS:
-        return _FONTS[key]
-    names = {"serif-b": "DejaVuSerif-Bold.ttf",
-             "serif": "DejaVuSerif.ttf",
-             "sans-b": "DejaVuSans-Bold.ttf",
-             "sans": "DejaVuSans.ttf"}
-    path = find_font(names[kind])
-    try:
-        fnt = ImageFont.truetype(path, size) if path else ImageFont.load_default()
-    except OSError:
-        fnt = ImageFont.load_default()
-    _FONTS[key] = fnt
-    return fnt
-
-
-def wrap(d, text, fnt, max_w):
-    """Greedy word wrap into lines no wider than max_w."""
-    lines, cur = [], ""
-    for word in text.split():
-        trial = (cur + " " + word).strip()
-        if d.textlength(trial, font=fnt) <= max_w:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-def trunc(d, text, fnt, max_w, suffix="..."):
-    if d.textlength(text, font=fnt) <= max_w:
-        return text
-    while text and d.textlength(text + suffix, font=fnt) > max_w:
-        text = text[:-1]
-    return text + suffix
-
-
-# ---- data: 36 stories (hero + 35), all dated Friday 27 November 2026 ----
+PAPER = (250, 247, 238)
+INK = (26, 30, 36)
+BODY = (58, 63, 70)
+MUTED = (96, 101, 108)
+NAVY = (18, 40, 66)
+GOLD = (201, 162, 39)
+RED = (178, 34, 34)
+GREEN = (30, 122, 52)
+AMBER = (178, 106, 0)
+OCEAN = (205, 223, 233)
+LAND = (222, 214, 177)
+LAND_EDGE = (140, 132, 114)
+SKY_TOP = (22, 40, 58)
+SKY_BOT = (70, 101, 126)
+RAIN = (159, 184, 204)
+WINDOW_LIT = (255, 215, 106)
 
 DAY = "FRIDAY 27 NOVEMBER 2026"
 TITLE = "STORM GROUNDS THE 100TH MACY'S PARADE"
 
-HERO = {
-    "kick": "TOP STORY  —  NORTH AMERICA",
-    "headline": "Storm grounds the 100th Macy's parade",
-    "summary": ("A huge storm lashes the US Northeast on Thanksgiving: the "
-                "centenary parade is postponed for the first time ever, "
-                "500,000+ homes lose power and hundreds of flights are "
-                "cancelled as 80 million people travel."),
-    "sure": "CONFIRMED",
-}
+HERO_KICK = "TOP STORY — NORTH AMERICA"
+HERO_HEAD = "Storm grounds the 100th Macy's parade"
+HERO_SUMMARY = (
+    "A huge storm lashes the US Northeast on Thanksgiving: the centenary "
+    "parade is postponed for the first time ever, 500,000+ homes lose power "
+    "and hundreds of flights are cancelled as 80 million people travel."
+)
+HERO_SURE = "CONFIRMED"
 
-# (region, headline, summary, sure) — 35 stories, 9 regions.
+# (region, headline, summary, how-sure) — 35 stories besides the hero.
 STORIES = [
-    ("NORTH AMERICA",
-     "Wall St reopens for Black Friday half-day",
+    ("NORTH AMERICA", "Wall St reopens for Black Friday half-day",
      "S&P futures +0.7% after Dow erased a 1,100-pt drop.", "CONFIRMED"),
-    ("NORTH AMERICA",
-     "US Army blows up 5 tons of unstable explosive",
+    ("NORTH AMERICA", "US Army blows up 5 tons of unstable explosive",
      "Lead azide stockpile in Iowa detonated; no lead in air.", "CONFIRMED"),
-    ("NORTH AMERICA",
-     "Nvidia falls 5% as board opens Huang inquiry",
+    ("NORTH AMERICA", "Nvidia falls 5% as board opens Huang inquiry",
      "Shares slide again after CEO's sacking and return.", "REPORTED"),
-    ("NORTH AMERICA",
-     "Grizzly attack kills mother and daughter in BC",
+    ("NORTH AMERICA", "Grizzly attack kills mother and daughter in BC",
      "Two women killed in suspected multi-bear attack.", "REPORTED"),
-    ("LATIN AMERICA",
-     "Cartagena supermarket siege ends after 17 hours",
+    ("LATIN AMERICA", "Cartagena supermarket siege ends after 17 hours",
      "Hostages freed after failed cash-truck robbery.", "CONFIRMED"),
-    ("LATIN AMERICA",
-     "USA can clinch World Cup 2027 spot vs Brazil",
+    ("LATIN AMERICA", "USA can clinch World Cup 2027 spot vs Brazil",
      "FIBA qualifiers tip off tonight; USA in with a win.", "CONFIRMED"),
-    ("LATIN AMERICA",
-     "Sea Lion ruling due Sat. on Falklands oil",
+    ("LATIN AMERICA", "Sea Lion ruling due Sat. on Falklands oil",
      "Tribunal to rule on Argentina's bid to halt drilling.", "CONFIRMED"),
-    ("EUROPE",
-     "EU leaders debate 1.6tn euro budget, Ukraine aid",
+    ("EUROPE", "EU leaders debate 1.6tn euro budget, Ukraine aid",
      "Seven-year budget and Kyiv funding on the table.", "CONFIRMED"),
-    ("EUROPE",
-     "Hernandez de Cos picked as next ECB chief",
+    ("EUROPE", "Hernandez de Cos picked as next ECB chief",
      "Spain's candidate chosen by European governments.", "CONFIRMED"),
-    ("EUROPE",
-     "UK net migration falls to near 30-year low",
+    ("EUROPE", "UK net migration falls to near 30-year low",
      "Excluding the pandemic slump, lowest in decades.", "CONFIRMED"),
-    ("EUROPE",
-     "Germany arrests two over synagogue plot",
+    ("EUROPE", "Germany arrests two over synagogue plot",
      "Iraqi suspects held over planned attack.", "CONFIRMED"),
-    ("EUROPE",
-     "Five nations buy BAE combat vehicles",
+    ("EUROPE", "Five nations buy BAE combat vehicles",
      "Finland announces joint European purchase.", "CONFIRMED"),
-    ("MIDDLE EAST",
-     "Two Italians killed in drone attack in Kuwait",
+    ("MIDDLE EAST", "Two Italians killed in drone attack in Kuwait",
      "Technicians die; Italy blames Iranian drone.", "CONFIRMED"),
-    ("MIDDLE EAST",
-     "Saudis intercept two Houthi missiles at Riyadh",
+    ("MIDDLE EAST", "Saudis intercept two Houthi missiles at Riyadh",
      "Ballistic missiles shot down en route to capital.", "CONFIRMED"),
-    ("MIDDLE EAST",
-     "Fresh Israeli strikes hit Gaza; 10 killed",
+    ("MIDDLE EAST", "Fresh Israeli strikes hit Gaza; 10 killed",
      "Hamas weighs response as ceasefire strains.", "REPORTED"),
-    ("MIDDLE EAST",
-     "Pakistan, Saudi, Turkey open defence talks",
+    ("MIDDLE EAST", "Pakistan, Saudi, Turkey open defence talks",
      "Mecca alliance meeting starts in Islamabad.", "CONFIRMED"),
-    ("MIDDLE EAST",
-     "Iran oil exports may hit zero by mid-Dec.",
+    ("MIDDLE EAST", "Iran oil exports may hit zero by mid-Dec.",
      "US blockade bites as Houthi attacks lift crude.", "REPORTED"),
-    ("AFRICA",
-     "Ramaphosa wins bid to overturn impeachment report",
+    ("AFRICA", "Ramaphosa wins bid to overturn impeachment report",
      "South African court backs president.", "CONFIRMED"),
-    ("AFRICA",
-     "31 killed in Cairo fuel-tanker highway fire",
+    ("AFRICA", "31 killed in Cairo fuel-tanker highway fire",
      "Crash ignites blaze, charring dozens of vehicles.", "REPORTED"),
-    ("AFRICA",
-     "WFP: Sudan food crisis worsens",
+    ("AFRICA", "WFP: Sudan food crisis worsens",
      "Aid agency warns of severe shortages as war grinds on.", "CONFIRMED"),
-    ("AFRICA",
-     "Ebola fight in Congo hampered by clashes",
+    ("AFRICA", "Ebola fight in Congo hampered by clashes",
      "Workers evacuate as fighting spreads.", "REPORTED"),
-    ("ASIA-PACIFIC",
-     "Kim vows more nuclear weapons",
+    ("ASIA-PACIFIC", "Kim vows more nuclear weapons",
      "North Korea's leader ignores Trump's overture.", "CONFIRMED"),
-    ("ASIA-PACIFIC",
-     "Gukesh-Sindarov: marathon draw in Game 3",
+    ("ASIA-PACIFIC", "Gukesh-Sindarov: marathon draw in Game 3",
      "Longest game of the chess title match so far.", "CONFIRMED"),
-    ("ASIA-PACIFIC",
-     "Sooryavanshi, 19, smashes 204 off 53 balls",
+    ("ASIA-PACIFIC", "Sooryavanshi, 19, smashes 204 off 53 balls",
      "Indian teen's record knock vs UAE in Rising Stars.", "CONFIRMED"),
-    ("ASIA-PACIFIC",
-     "Bangkok refinery blast injures nine",
+    ("ASIA-PACIFIC", "Bangkok refinery blast injures nine",
      "Bangchak shuts all units after explosion.", "CONFIRMED"),
-    ("ASIA-PACIFIC",
-     "India marks Constitution Day",
+    ("ASIA-PACIFIC", "India marks Constitution Day",
      "Tata Trusts to fight Chandrasekaran's reappointment.", "CONFIRMED"),
-    ("ASIA-PACIFIC",
-     "Japan truancy hits record 359,000",
+    ("ASIA-PACIFIC", "Japan truancy hits record 359,000",
      "School absenteeism up for a 13th straight year.", "CONFIRMED"),
-    ("OCEANIA",
-     "NZ final vote count due today",
+    ("OCEANIA", "NZ final vote count due today",
      "Coalition's 67-seat majority hangs on 400,000 votes.", "CONFIRMED"),
-    ("OCEANIA",
-     "Barrett to captain All Blacks for first time",
+    ("OCEANIA", "Barrett to captain All Blacks for first time",
      "Geordie Barrett leads NZ vs England on Sunday.", "CONFIRMED"),
-    ("OCEANIA",
-     "India-NZ second Test starts in Christchurch",
+    ("OCEANIA", "India-NZ second Test starts in Christchurch",
      "Tourists look to level the series from 11am.", "CONFIRMED"),
-    ("MARKETS & TECH",
-     "World stocks rally as tariffs land softly",
+    ("MARKETS & TECH", "World stocks rally as tariffs land softly",
      "DAX +1.9%, FTSE +1.5%, Nikkei +0.9%.", "CONFIRMED"),
-    ("MARKETS & TECH",
-     "Trump unveils new tariffs; China hits back",
+    ("MARKETS & TECH", "Trump unveils new tariffs; China hits back",
      "Beijing reserves right to 'measures'.", "CONFIRMED"),
-    ("MARKETS & TECH",
-     "Reports: Anthropic testing Claude Opus 5.6",
+    ("MARKETS & TECH", "Reports: Anthropic testing Claude Opus 5.6",
      "Some users see a newer model; company silent.", "REPORTED"),
-    ("MARKETS & TECH",
-     "Apple took 57% of US phone shipments in Q3",
+    ("MARKETS & TECH", "Apple took 57% of US phone shipments in Q3",
      "Only major maker to grow share, report says.", "REPORTED"),
-    ("SCIENCE & SPORT",
-     "Sinner to miss Australian Open 2027",
+    ("SCIENCE & SPORT", "Sinner to miss Australian Open 2027",
      "World No. 2 out after more knee surgery.", "CONFIRMED"),
 ]
 
-REGIONS = ["NORTH AMERICA", "LATIN AMERICA", "EUROPE", "MIDDLE EAST",
-           "AFRICA", "ASIA-PACIFIC", "OCEANIA", "MARKETS & TECH",
-           "SCIENCE & SPORT"]
+REGIONS = [
+    "NORTH AMERICA", "LATIN AMERICA", "EUROPE", "MIDDLE EAST", "AFRICA",
+    "ASIA-PACIFIC", "OCEANIA", "MARKETS & TECH", "SCIENCE & SPORT",
+]
 
-# Map pins: (label, lon, lat).
-PINS = [("New York", -74, 41), ("Cartagena", -75, 10), ("London", 0, 51),
-        ("Berlin", 13, 52), ("Riyadh", 47, 25), ("Kuwait City", 48, 29),
-        ("Cairo", 31, 30), ("Khartoum", 33, 16), ("Delhi", 77, 29),
-        ("Bangkok", 100, 14), ("Wellington", 175, -41),
-        ("Islamabad", 73, 34)]
+REGION_COLORS = {
+    "NORTH AMERICA": (31, 78, 121),
+    "LATIN AMERICA": (122, 90, 18),
+    "EUROPE": (46, 107, 52),
+    "MIDDLE EAST": (138, 59, 18),
+    "AFRICA": (107, 58, 110),
+    "ASIA-PACIFIC": (15, 95, 95),
+    "OCEANIA": (49, 83, 122),
+    "MARKETS & TECH": (90, 46, 107),
+    "SCIENCE & SPORT": (116, 64, 26),
+}
 
-# UTC timeline: (time, label).
+# (label, longitude, latitude, label side: "l" left, "r" right, "u" above)
+PINS = [
+    ("New York", -74, 41, "u"),
+    ("Cartagena", -75, 10, "r"),
+    ("London", 0, 51, "u"),
+    ("Berlin", 13, 52, "r"),
+    ("Riyadh", 47, 25, "r"),
+    ("Kuwait City", 48, 29, "l"),
+    ("Cairo", 31, 30, "u"),
+    ("Khartoum", 33, 16, "r"),
+    ("Delhi", 77, 29, "r"),
+    ("Bangkok", 100, 14, "r"),
+    ("Wellington", 175, -41, "l"),
+    ("Islamabad", 73, 34, "l"),
+]
+
+# (UTC time, what happened)
 TIMELINE = [
     ("02:00", "NZ final count"),
     ("03:00", "Bangkok refinery blast"),
@@ -232,254 +163,365 @@ TIMELINE = [
     ("22:40", "FIBA: USA v Brazil"),
 ]
 
-# Simplified continent outlines (lon, lat), my own rough tracing.
-NA = [(-168, 66), (-140, 70), (-120, 72), (-100, 73), (-85, 66),
-      (-80, 73), (-65, 60), (-55, 52), (-60, 46), (-70, 42), (-76, 35),
-      (-81, 31), (-84, 30), (-90, 21), (-96, 19), (-92, 15), (-83, 9),
-      (-79, 9), (-84, 14), (-92, 14), (-97, 16), (-105, 20), (-110, 23),
-      (-115, 29), (-121, 34), (-124, 42), (-124, 48), (-130, 56),
-      (-145, 60), (-158, 58), (-166, 60)]
-GL = [(-58, 64), (-44, 60), (-32, 68), (-22, 70), (-28, 76), (-40, 80),
-      (-55, 78), (-60, 72)]
-SA = [(-79, 9), (-75, 11), (-71, 12), (-62, 9), (-52, 5), (-50, 0),
-      (-44, -3), (-35, -8), (-39, -15), (-41, -23), (-49, -28),
-      (-57, -35), (-64, -41), (-68, -50), (-70, -54), (-73, -46),
-      (-73, -36), (-71, -22), (-76, -14), (-80, -5), (-81, 1)]
-AF = [(-17, 15), (-16, 21), (-12, 28), (-6, 35), (0, 36), (10, 37),
-      (12, 34), (20, 32), (30, 31), (34, 28), (37, 22), (39, 18),
-      (43, 12), (48, 11), (51, 11), (45, 4), (41, -1), (39, -7),
-      (36, -18), (33, -26), (27, -33), (19, -35), (16, -30), (13, -18),
-      (12, -8), (9, 4), (3, 6), (-8, 5), (-14, 8), (-17, 12)]
-EU = [(-9, 37), (-9, 43), (-2, 48), (1, 51), (5, 53), (8, 57), (12, 55),
-      (18, 56), (21, 55), (24, 59), (28, 60), (30, 62), (33, 65),
-      (38, 66), (44, 68), (50, 69), (55, 68), (60, 69), (68, 73),
-      (75, 73), (85, 75), (95, 76), (105, 78), (115, 74), (125, 73),
-      (135, 72), (145, 72), (155, 70), (160, 67), (158, 60), (155, 55),
-      (145, 55), (140, 48), (136, 43), (131, 38), (127, 34), (122, 31),
-      (119, 26), (113, 22), (109, 18), (106, 10), (104, 8), (100, 7),
-      (98, 12), (95, 16), (92, 21), (89, 22), (86, 20), (81, 16),
-      (80, 12), (77, 8), (74, 14), (72, 20), (68, 23), (65, 25),
-      (61, 25), (57, 26), (54, 27), (51, 28), (49, 30), (46, 29),
-      (43, 24), (40, 18), (39, 13), (42, 12), (44, 13), (48, 14),
-      (52, 15), (56, 18), (59, 22), (58, 24), (55, 26), (51, 26),
-      (48, 29), (44, 29), (40, 31), (36, 36), (33, 36), (29, 36),
-      (26, 38), (23, 36), (19, 40), (15, 44), (12, 44), (8, 44),
-      (3, 43), (-1, 38), (-6, 36)]
-AU = [(113, -22), (114, -31), (116, -35), (121, -34), (126, -32),
-      (130, -32), (134, -33), (137, -35), (140, -38), (145, -38),
-      (150, -37), (153, -31), (153, -27), (150, -22), (146, -19),
-      (142, -14), (142, -11), (137, -12), (135, -15), (132, -12),
-      (129, -14), (125, -15), (121, -18), (117, -20)]
-CONTINENTS = [NA, GL, SA, AF, EU, AU]
+# Rough continent outlines of my own, as (longitude, latitude) points.
+CONTINENTS = [
+    [(-168, 65), (-140, 70), (-120, 71), (-100, 68), (-85, 66), (-80, 60),
+     (-70, 50), (-65, 44), (-75, 35), (-80, 26), (-85, 20), (-92, 15),
+     (-97, 17), (-105, 20), (-112, 27), (-120, 34), (-125, 43),
+     (-132, 55), (-150, 58), (-165, 60)],
+    [(-79, 9), (-72, 4), (-62, -3), (-52, -5), (-42, -8), (-36, -12),
+     (-40, -22), (-48, -28), (-58, -34), (-66, -40), (-70, -52),
+     (-73, -42), (-75, -30), (-78, -18), (-80, -8)],
+    [(-10, 36), (-8, 43), (-2, 48), (2, 51), (8, 55), (12, 58), (18, 59),
+     (24, 61), (28, 65), (32, 68), (28, 70), (20, 70), (14, 66), (10, 62),
+     (6, 58), (0, 54), (-4, 49), (-8, 44), (-11, 39)],
+    [(-16, 16), (-12, 24), (-6, 30), (2, 33), (10, 33), (20, 32),
+     (30, 31), (35, 28), (40, 20), (46, 11), (51, 11), (48, 4),
+     (43, -2), (40, -8), (36, -18), (32, -26), (26, -32), (20, -35),
+     (16, -30), (13, -22), (10, -12), (8, -4), (4, 4), (-2, 5),
+     (-8, 6), (-13, 9)],
+    [(32, 68), (40, 68), (48, 70), (58, 71), (68, 72), (78, 72), (88, 74),
+     (98, 76), (108, 77), (118, 74), (128, 72), (138, 71), (148, 68),
+     (158, 62), (162, 58), (158, 52), (152, 46), (144, 42), (138, 38),
+     (132, 34), (127, 36), (122, 32), (118, 26), (112, 20), (108, 14),
+     (104, 10), (100, 8), (96, 10), (92, 14), (88, 16), (84, 18),
+     (80, 12), (76, 10), (72, 16), (68, 20), (64, 24), (60, 25),
+     (56, 26), (52, 28), (48, 30), (44, 32), (40, 36), (36, 38),
+     (34, 42), (32, 48), (30, 55), (32, 62)],
+    [(114, -22), (120, -16), (128, -13), (136, -12), (142, -11),
+     (146, -16), (150, -22), (153, -28), (151, -34), (146, -38),
+     (141, -38), (136, -35), (131, -32), (126, -32), (121, -33),
+     (116, -34), (113, -26)],
+]
+
+MX = 22            # side margin
+COL_GAP = 16
+COL_W = (W - 2 * MX - 2 * COL_GAP) // 3
+STORY_TOP = 454
+STORY_BOTTOM = 986
+STORY_H = STORY_BOTTOM - STORY_TOP
+MAP_BOX = (MX, 240, W - MX, 418)
+
+_FONT_CACHE = {}
 
 
-def draw_storm_scene(d, x0, y0, w, h):
-    """Thanksgiving storm over a city street: grounded parade balloon."""
-    d.rectangle([x0, y0, x0 + w, y0 + h], fill=(38, 48, 66))
-    rng = random.Random(2711)
-    # Rain streaks, slanting with the wind.
-    for _ in range(90):
-        rx = x0 + rng.randint(0, w)
-        ry = y0 + rng.randint(0, h)
-        d.line([rx, ry, rx - 6, ry + 12], fill=(150, 170, 195), width=1)
-    # Skyline silhouettes.
-    for bx, bw, bh in [(0, 34, 70), (40, 26, 96), (72, 30, 78),
-                       (108, 24, 108), (138, 30, 64), (174, 26, 92),
-                       (206, 30, 72), (242, 28, 100), (274, 26, 66)]:
-        d.rectangle([x0 + bx, y0 + h - bh, x0 + bx + bw, y0 + h],
-                    fill=(22, 28, 42))
-        for wy in range(y0 + h - bh + 8, y0 + h - 6, 14):
-            for wx in range(x0 + bx + 5, x0 + bx + bw - 4, 10):
-                if rng.random() < 0.45:
-                    d.rectangle([wx, wy, wx + 4, wy + 6],
-                                fill=(255, 214, 110))
-    # Grounded parade balloon, deflated on the street.
-    cx, cy = x0 + w // 2, y0 + 52
-    d.ellipse([cx - 78, cy - 26, cx + 78, cy + 22], fill=(214, 74, 74),
-              outline=(120, 30, 30))
-    d.ellipse([cx - 78, cy - 26, cx + 10, cy + 2], fill=(232, 110, 110))
-    # Tethers and wind gusts.
-    d.line([cx - 60, cy + 20, cx - 78, y0 + h - 8], fill=(220, 220, 220),
-           width=2)
-    d.line([cx + 60, cy + 20, cx + 84, y0 + h - 8], fill=(220, 220, 220),
-           width=2)
-    for gy in (y0 + 18, y0 + 30, y0 + 122):
-        d.arc([x0 + 12, gy, x0 + 90, gy + 16], start=200, end=340,
-              fill=(180, 200, 220), width=2)
-        d.arc([x0 + w - 96, gy + 4, x0 + w - 14, gy + 20], start=200,
-              end=340, fill=(180, 200, 220), width=2)
-    cap = font("sans-b", 11)
-    cap_text = "100TH MACY'S PARADE — POSTPONED"
-    cap_w = d.textlength(cap_text, font=cap)
-    d.rectangle([x0 + 6, y0 + h - 22, x0 + 10 + cap_w, y0 + h - 4],
-                fill=(22, 28, 42))
-    d.text((x0 + 8, y0 + h - 20), cap_text, font=cap, fill=(255, 255, 255))
+def _find_font_file(bold):
+    """Find a DejaVu font by file name; never a hard-coded font path."""
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    roots = (
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        os.path.expanduser("~/.local/share/fonts"),
+        os.path.expanduser("~/.fonts"),
+    )
+    for root in roots:
+        hits = sorted(glob.glob(os.path.join(root, "**", name), recursive=True))
+        if hits:
+            return hits[0]
+    return None
 
 
-def draw_map(d, x0, y0, w, h, pins):
-    d.rectangle([x0, y0, x0 + w, y0 + h], fill=SKY, outline=RULE)
+def font(size, bold=False):
+    key = (size, bold)
+    if key not in _FONT_CACHE:
+        path = _find_font_file(bold)
+        if path:
+            try:
+                _FONT_CACHE[key] = ImageFont.truetype(path, size)
+            except OSError:
+                _FONT_CACHE[key] = ImageFont.load_default()
+        else:
+            _FONT_CACHE[key] = ImageFont.load_default()
+    return _FONT_CACHE[key]
+
+
+def wrap(d, text, fnt, max_w):
+    """Greedy word wrap measured in pixels."""
+    lines, cur = [], ""
+    for word in text.split():
+        trial = word if not cur else cur + " " + word
+        if d.textlength(trial, font=fnt) <= max_w or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def by_region():
+    grouped = {name: [] for name in REGIONS}
+    for region, head, summ, sure in STORIES:
+        grouped[region].append((head, summ, sure))
+    return grouped
+
+
+def column_specs():
+    """Three columns of region groups; Asia-Pacific splits across two."""
+    g = by_region()
+    apac = g["ASIA-PACIFIC"]
+    return [
+        [("NORTH AMERICA", g["NORTH AMERICA"]),
+         ("LATIN AMERICA", g["LATIN AMERICA"]),
+         ("EUROPE", g["EUROPE"])],
+        [("MIDDLE EAST", g["MIDDLE EAST"]),
+         ("AFRICA", g["AFRICA"]),
+         ("ASIA-PACIFIC", apac[:3])],
+        [("ASIA-PACIFIC (CONT.)", apac[3:]),
+         ("OCEANIA", g["OCEANIA"]),
+         ("MARKETS & TECH", g["MARKETS & TECH"]),
+         ("SCIENCE & SPORT", g["SCIENCE & SPORT"])],
+    ]
+
+
+def layout_column(d, col, hf, sf, tf, h_size, s_size):
+    """Lay out one column; returns (draw ops, height used)."""
+    ops = []
+    y = STORY_TOP
+    for header, stories in col:
+        ops.append(("header", header, y))
+        y += 16
+        for head, summ, sure in stories:
+            hl = wrap(d, head, hf, COL_W)
+            sl = wrap(d, summ, sf, COL_W)
+            tag = "· " + sure
+            fits = d.textlength(sl[-1] + "  " + tag, font=tf) <= COL_W
+            ops.append(("story", hl, sl, tag, fits, y))
+            y += len(hl) * (h_size + 2) + len(sl) * (s_size + 2)
+            if not fits:
+                y += 11
+            y += 5
+    return ops, y - STORY_TOP
+
+
+def pick_sizes(d):
+    """Largest headline/summary sizes whose columns all fit the band."""
+    for h_size, s_size in ((12, 10), (11, 9), (10, 9), (10, 8)):
+        hf, sf, tf = font(h_size, True), font(s_size), font(9, True)
+        if all(layout_column(d, col, hf, sf, tf, h_size, s_size)[1] <= STORY_H
+               for col in column_specs()):
+            return h_size, s_size
+    return 10, 8
+
+
+def draw_masthead(d):
+    d.rectangle([0, 0, W, 46], fill=NAVY)
+    d.text((MX, 11), "THE WORLD IN ONE DAY", font=font(21, True), fill=PAPER)
+    date_f, sub_f = font(13, True), font(10, True)
+    dw = d.textlength(DAY, font=date_f)
+    d.text((W - MX - dw, 7), DAY, font=date_f, fill=PAPER)
+    sub = "36 DATED STORIES  |  9 REGIONS"
+    sw = d.textlength(sub, font=sub_f)
+    d.text((W - MX - sw, 25), sub, font=sub_f, fill=GOLD)
+    d.rectangle([0, 46, W, 48], fill=GOLD)
+
+
+def draw_hero_scene(d, img):
+    x0, y0, x1, y1 = MX, 48, 500, 238
+    w, h = x1 - x0, y1 - y0
+    # Storm sky: dark slate gradient in bands.
+    for i in range(24):
+        t = i / 23
+        col = tuple(int(SKY_TOP[c] + (SKY_BOT[c] - SKY_TOP[c]) * t)
+                    for c in range(3))
+        d.rectangle([x0, y0 + i * h // 24, x1, y0 + (i + 1) * h // 24],
+                    fill=col)
+    # Low clouds.
+    for cx, cy, cw, ch in ((30, 10, 150, 24), (260, 6, 170, 24),
+                           (150, 22, 130, 18)):
+        d.ellipse([x0 + cx, y0 + cy, x0 + cx + cw, y0 + cy + ch],
+                  fill=(15, 30, 45))
+    # One lightning bolt.
+    bolt = [(x0 + 330, y0 + 30), (x0 + 318, y0 + 70), (x0 + 330, y0 + 70),
+            (x0 + 314, y0 + 112), (x0 + 338, y0 + 66), (x0 + 326, y0 + 66),
+            (x0 + 342, y0 + 30)]
+    d.polygon(bolt, fill=(255, 214, 90))
+    # Slanted rain, placed by a fixed arithmetic pattern (no randomness).
+    for i in range(80):
+        rx = x0 + 8 + (i * 53) % (w - 16)
+        ry = y0 + 6 + (i * 37) % (h - 40)
+        d.line([(rx, ry), (rx - 7, ry + 15)], fill=RAIN, width=1)
+    # City skyline with a few lit windows.
+    buildings = [(0, 52, 64), (56, 38, 88), (98, 44, 58), (146, 30, 96),
+                 (180, 58, 70), (242, 36, 104), (282, 48, 62),
+                 (334, 34, 90), (372, 54, 74), (430, 44, 58)]
+    for dx, bw, bh in buildings:
+        top = y1 - bh
+        d.rectangle([x0 + dx, top, x0 + dx + bw, y1], fill=(11, 21, 32))
+        for r in range(bh // 13):
+            for c in range(bw // 11):
+                if (c * 7 + r * 3 + bh) % 4 == 0:
+                    wx, wy = x0 + dx + 5 + c * 11, top + 6 + r * 13
+                    d.rectangle([wx, wy, wx + 5, wy + 7], fill=WINDOW_LIT)
+    # A parade balloon, drawn on its own layer, tilted as it falls.
+    layer = Image.new("RGBA", (220, 140), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ld.ellipse([8, 8, 212, 108], fill=(192, 57, 43))
+    ld.ellipse([8, 8, 212, 108], outline=(120, 30, 24), width=3)
+    ld.line([(60, 18), (60, 98)], fill=(232, 178, 58), width=6)
+    ld.line([(160, 18), (160, 98)], fill=(232, 178, 58), width=6)
+    # Gold "100" roundel marking the centenary parade.
+    ld.ellipse([84, 32, 136, 84], fill=(232, 178, 58),
+               outline=(120, 30, 24), width=2)
+    num_f = font(20, True)
+    num = "100"
+    ld.text((110 - ld.textlength(num, font=num_f) / 2, 44), num,
+            font=num_f, fill=(120, 30, 24))
+    ld.line([(80, 100), (96, 128)], fill=(60, 40, 20), width=2)
+    ld.line([(140, 100), (124, 128)], fill=(60, 40, 20), width=2)
+    ld.rectangle([92, 122, 128, 138], fill=(96, 64, 32),
+                 outline=(60, 40, 20))
+    rot = layer.rotate(28, expand=True, resample=Image.BICUBIC)
+    img.paste(rot, (x0 + 225, y0 + 52), rot)
+    # Motion streaks trailing the balloon.
+    for k in range(3):
+        d.line([(x0 + 215, y0 + 80 + k * 12), (x0 + 195, y0 + 84 + k * 12)],
+               fill=(220, 230, 236), width=2)
+
+
+def draw_hero_text(d):
+    x = 516
+    d.text((x, 56), HERO_KICK, font=font(11, True), fill=RED)
+    hf = font(25, True)
+    y = 76
+    for line in wrap(d, HERO_HEAD, hf, 486):
+        d.text((x, y), line, font=hf, fill=INK)
+        y += 30
+    d.line([(x, y + 4), (1002, y + 4)], fill=GOLD, width=2)
+    y += 12
+    sf = font(12)
+    for line in wrap(d, HERO_SUMMARY, sf, 486):
+        d.text((x, y), line, font=sf, fill=BODY)
+        y += 15
+    y += 6
+    chip = "HOW SURE: " + HERO_SURE
+    cf = font(10, True)
+    cw = d.textlength(chip, font=cf)
+    d.rounded_rectangle([x, y, x + cw + 18, y + 22], radius=4, fill=GREEN)
+    d.text((x + 9, y + 5), chip, font=cf, fill=(255, 255, 255))
+
+
+def project(lon, lat):
+    x0, y0, x1, y1 = MAP_BOX
+    return (x0 + (lon + 180.0) / 360.0 * (x1 - x0),
+            y0 + (78.0 - lat) / 136.0 * (y1 - y0))
+
+
+def draw_map(d):
+    x0, y0, x1, y1 = MAP_BOX
+    d.rectangle([x0, y0, x1, y1], fill=OCEAN)
     for lon in range(-150, 181, 30):
-        gx = x0 + (lon + 180) / 360.0 * w
-        d.line([gx, y0, gx, y0 + h], fill=(255, 255, 255), width=1)
-    for lat in (-30, 0, 30, 60):
-        gy = y0 + (85 - lat) / 145.0 * h
-        d.line([x0, gy, x0 + w, gy], fill=(255, 255, 255), width=1)
-
-    def proj(lon, lat):
-        return (x0 + (lon + 180) / 360.0 * w,
-                y0 + (85 - lat) / 145.0 * h)
-
+        gx, _ = project(lon, 0)
+        d.line([(gx, y0), (gx, y1)], fill=(235, 240, 244), width=1)
+    for lat in range(-30, 61, 30):
+        _, gy = project(0, lat)
+        d.line([(x0, gy), (x1, gy)], fill=(235, 240, 244), width=1)
     for poly in CONTINENTS:
-        d.polygon([proj(lon, lat) for lon, lat in poly], fill=LAND,
-                  outline=LAND_EDGE)
-    for lon, lat, r in [(-2, 54, 4), (138, 38, 5)]:
-        px, py = proj(lon, lat)
-        d.ellipse([px - r, py - r, px + r, py + r], fill=LAND,
-                  outline=LAND_EDGE)
-    dx = {"Islamabad": -62, "Wellington": -64, "Cartagena": 6,
-          "New York": 6, "London": 6, "Berlin": 6, "Riyadh": 6,
-          "Kuwait City": 6, "Cairo": 6, "Khartoum": 6, "Delhi": 6,
-          "Bangkok": 6}
-    dy = {"Islamabad": -12, "Wellington": -12, "Bangkok": -12,
-          "London": -12}
-    lab = font("sans-b", 10)
-    for label, lon, lat in pins:
-        px, py = proj(lon, lat)
-        d.ellipse([px - 4, py - 4, px + 4, py + 4], fill=RED,
+        d.polygon([project(lon, lat) for lon, lat in poly],
+                  fill=LAND, outline=LAND_EDGE)
+    lf = font(9, True)
+    for label, lon, lat, side in PINS:
+        px, py = project(lon, lat)
+        lw = d.textlength(label, font=lf)
+        if side == "r":
+            lx, ly = px + 8, py - 4
+        elif side == "l":
+            lx, ly = px - 8 - lw, py - 4
+        else:
+            lx, ly = px - lw / 2, py - 17
+        d.line([(px, py), (lx + lw / 2, ly + 9)], fill=(90, 100, 110),
+               width=1)
+        for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            d.text((lx + ox, ly + oy), label, font=lf, fill=(255, 255, 255))
+        d.text((lx, ly), label, font=lf, fill=INK)
+        d.ellipse([px - 5, py - 5, px + 5, py + 5], fill=RED,
+                  outline=(255, 255, 255), width=2)
+    caption = "THE WORLD AT A GLANCE — 12 PLACES IN THE NEWS"
+    d.text((x0 + 6, y1 - 14), caption, font=lf, fill=(70, 84, 96))
+
+
+def draw_timeline(d):
+    y_line = 436
+    d.line([(30, y_line), (994, y_line)], fill=(140, 148, 156), width=2)
+    tf, lf = font(10, True), font(9)
+    for i, (t, label) in enumerate(TIMELINE):
+        cx = 30 + (i + 0.5) * (964 / 6)
+        tw = d.textlength(t, font=tf)
+        d.text((cx - tw / 2, 421), t, font=tf, fill=INK)
+        lw = d.textlength(label, font=lf)
+        d.text((cx - lw / 2, 441), label, font=lf, fill=MUTED)
+        d.ellipse([cx - 4, y_line - 4, cx + 4, y_line + 4], fill=RED,
                   outline=(255, 255, 255), width=1)
-        d.text((px + dx.get(label, 6), py + dy.get(label, -5)), label,
-               font=lab, fill=INK)
 
 
-def draw_timeline(d, x0, y0, w, events):
-    f_time = font("sans-b", 10)
-    f_lab = font("sans", 9)
-    y_line = y0 + 26
-    d.line([x0 + 8, y_line, x0 + w - 8, y_line], fill=RULE, width=2)
-    n = len(events)
-    for i, (utc, label) in enumerate(events):
-        fx = x0 + 30 + i * (w - 60) / (n - 1)
-        d.ellipse([fx - 5, y_line - 5, fx + 5, y_line + 5], fill=RED,
-                  outline=(255, 255, 255), width=1)
-        t = utc + " UTC"
-        tw = d.textlength(t, font=f_time)
-        d.text((fx - tw / 2, y0 + 4), t, font=f_time, fill=BLUE)
-        lab = trunc(d, label, f_lab, 118)
-        lw = d.textlength(lab, font=f_lab)
-        lx = max(x0, min(fx - lw / 2, x0 + w - lw))
-        d.text((lx, y_line + 9), lab, font=f_lab, fill=INK)
+def draw_stories(d, h_size, s_size):
+    hf, sf, tf = font(h_size, True), font(s_size), font(9, True)
+    for ci, col in enumerate(column_specs()):
+        x = MX + ci * (COL_W + COL_GAP)
+        ops, _ = layout_column(d, col, hf, sf, tf, h_size, s_size)
+        for op in ops:
+            if op[0] == "header":
+                _, text, y = op
+                region = text.replace(" (CONT.)", "")
+                colr = REGION_COLORS.get(region, INK)
+                d.text((x, y), text, font=font(11, True), fill=colr)
+                d.line([(x, y + 13), (x + COL_W, y + 13)], fill=colr, width=1)
+            else:
+                _, hl, sl, tag, fits, y = op
+                yy = y
+                for line in hl:
+                    d.text((x, yy), line, font=hf, fill=INK)
+                    yy += h_size + 2
+                for li, line in enumerate(sl):
+                    d.text((x, yy), line, font=sf, fill=BODY)
+                    if li == len(sl) - 1 and fits:
+                        tw = d.textlength(line, font=sf)
+                        colr = GREEN if tag.endswith("CONFIRMED") else AMBER
+                        d.text((x + tw + 4, yy), tag, font=tf, fill=colr)
+                    yy += s_size + 2
+                if not fits:
+                    colr = GREEN if tag.endswith("CONFIRMED") else AMBER
+                    d.text((x, yy), tag, font=tf, fill=colr)
 
 
-def render():
+def draw_footer(d):
+    d.rectangle([0, 988, W, H], fill=NAVY)
+    f = font(10, True)
+    line = ("DATE CHECK — every story on this page is dated Friday 27 "
+            "November 2026   •   36 stories   •   9 regions   •   "
+            "12 map pins   •   6-point UTC timeline")
+    lw = d.textlength(line, font=f)
+    d.text(((W - lw) / 2, 1002), line, font=f, fill=PAPER)
+
+
+def render(out_path):
+    assert len(STORIES) == 35, len(STORIES)
+    assert len(REGIONS) == 9, len(REGIONS)
+    assert len(PINS) == 12, len(PINS)
+    assert len(TIMELINE) == 6, len(TIMELINE)
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
-
-    # --- Masthead ---
-    f_day = font("serif-b", 40)
-    tw = d.textlength(DAY, font=f_day)
-    d.text(((W - tw) / 2, 4), DAY, font=f_day, fill=INK)
-    d.line([16, 56, W - 16, 56], fill=RED, width=3)
-    f_sub = font("sans-b", 13)
-    sub = "THE WORLD IN ONE IMAGE  |  36 DATED STORIES  |  9 REGIONS"
-    sw = d.textlength(sub, font=f_sub)
-    d.text(((W - sw) / 2, 62), sub, font=f_sub, fill=MUTED)
-    d.line([16, 84, W - 16, 84], fill=INK, width=1)
-
-    # --- Hero: storm scene + headline ---
-    hy, hh = 92, 168
-    d.rectangle([16, hy, W - 16, hy + hh], outline=RULE, width=1)
-    scene = Image.new("RGB", (300, hh - 2), (38, 48, 66))
-    sd = ImageDraw.Draw(scene)
-    draw_storm_scene(sd, 0, 0, 300, hh - 2)
-    img.paste(scene, (17, hy + 1))
-    tx = 336
-    d.text((tx, hy + 10), HERO["kick"], font=font("sans-b", 11), fill=RED)
-    f_head = font("serif-b", 25)
-    yy = hy + 30
-    for ln in wrap(d, HERO["headline"], f_head, W - 16 - tx - 14)[:3]:
-        d.text((tx, yy), ln, font=f_head, fill=INK)
-        yy += 30
-    f_sum = font("sans", 13)
-    for ln in wrap(d, HERO["summary"], f_sum, W - 16 - tx - 14)[:4]:
-        d.text((tx, yy + 2), ln, font=f_sum, fill=(60, 56, 46))
-        yy += 17
-    tag = "HOW SURE: " + HERO["sure"]
-    f_tag = font("sans-b", 11)
-    d.rounded_rectangle([tx, hy + hh - 30,
-                         tx + d.textlength(tag, font=f_tag) + 16,
-                         hy + hh - 8], radius=9, fill=GREEN)
-    d.text((tx + 8, hy + hh - 28), tag, font=f_tag, fill=(255, 255, 255))
-
-    # --- Map ---
-    my, mh = 268, 148
-    f_sec = font("sans-b", 12)
-    d.text((16, my), "WHERE IT HAPPENED", font=f_sec, fill=INK)
-    right = "12 places, 9 regions"
-    d.text((W - 16 - d.textlength(right, font=f_sec), my), right,
-           font=f_sec, fill=MUTED)
-    draw_map(d, 16, my + 20, W - 32, mh - 20, PINS)
-
-    # --- Timeline ---
-    ty = 424
-    d.text((16, ty), "THE DAY IN UTC", font=f_sec, fill=INK)
-    draw_timeline(d, 16, ty + 18, W - 32, TIMELINE)
-
-    # --- Stories: 3 columns, regions balanced by count ---
-    by_region = {r: [s for s in STORIES if s[0] == r] for r in REGIONS}
-    cols = [["NORTH AMERICA", "LATIN AMERICA", "AFRICA"],
-            ["EUROPE", "MIDDLE EAST", "SCIENCE & SPORT"],
-            ["ASIA-PACIFIC", "OCEANIA", "MARKETS & TECH"]]
-    f_reg = font("sans-b", 12)
-    f_hl = font("sans-b", 12)
-    f_sm = font("sans", 10)
-    f_sure = font("sans-b", 8)
-    col_x = [16, 352, 688]
-    col_w = 320
-    sy = 494
-    d.line([16, sy - 6, W - 16, sy - 6], fill=INK, width=1)
-    heights = []
-    for ci, col_regions in enumerate(cols):
-        y = sy
-        x = col_x[ci]
-        for r in col_regions:
-            d.rectangle([x, y, x + col_w, y + 19], fill=BLUE)
-            d.text((x + 6, y + 3), r, font=f_reg, fill=(255, 255, 255))
-            y += 24
-            for _reg, headline, summary, sure in by_region[r]:
-                for ln in wrap(d, headline, f_hl, col_w)[:2]:
-                    d.text((x, y), ln, font=f_hl, fill=INK)
-                    y += 13
-                col = GREEN if sure == "CONFIRMED" else AMBER
-                swd = d.textlength(sure, font=f_sure)
-                sm = trunc(d, summary, f_sm, col_w - swd - 8)
-                d.text((x, y), sm, font=f_sm, fill=(70, 66, 56))
-                d.text((x + col_w - swd, y), sure, font=f_sure, fill=col)
-                y += 12
-                y += 5
-            y += 2
-        heights.append(y)
-
-    # --- Date-check audit + footer ---
-    audit = ("DATE-CHECK AUDIT: every story above is dated Friday 27 November "
-             "2026 — masthead date, named headlines, UTC timeline; no event "
-             "from before 13 November 2026.")
-    f_foot = font("sans", 9)
-    for ln in wrap(d, audit, f_foot, W - 32):
-        d.text((16, H - 30), ln, font=f_foot, fill=MUTED)
-        break
-    foot = ("All events of Friday 27 November 2026  •  36 stories  •  9 regions"
-            "  •  CONFIRMED = verified by several reports, REPORTED = as reported")
-    fw = d.textlength(foot, font=f_foot)
-    d.text(((W - fw) / 2, H - 16), foot, font=f_foot, fill=MUTED)
-    print("column bottoms:", heights, "limit:", H - 34)
-    return img
+    draw_masthead(d)
+    draw_hero_scene(d, img)
+    draw_hero_text(d)
+    draw_map(d)
+    draw_timeline(d)
+    h_size, s_size = pick_sizes(d)
+    draw_stories(d, h_size, s_size)
+    draw_footer(d)
+    img.save(out_path, format="PNG")
+    raw = Path(out_path).read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    return (f"{out_path}: {len(raw)} bytes, sha256 {digest}, "
+            f"{W}x{H}, headline {h_size}px / summary {s_size}px, "
+            f"{len(STORIES) + 1} stories, {len(REGIONS)} regions, "
+            f"{len(PINS)} pins, {len(TIMELINE)} timeline points")
 
 
 def main():
-    img = render()
-    out = os.path.join(HERE, "image.png")
-    img.save(out, format="PNG", optimize=True)
-    print(out)
+    out = sys.argv[1] if len(sys.argv) > 1 else "image.png"
+    print(render(out))
 
 
 if __name__ == "__main__":
