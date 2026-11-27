@@ -1,8 +1,8 @@
 # Storm Grounds the 100th Macy's Parade — Friday 27 November 2026
 
-[![make.fun](https://make.fun/badge/news-image-20261127.svg)](https://make.fun/bounty/news-image-20261127?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
-[![rank](https://make.fun/badge/news-image-20261127/oxrhein/news-image-20261127/rank.svg)](https://make.fun/bounty/news-image-20261127?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
-[![reward](https://make.fun/badge/news-image-20261127/oxrhein/news-image-20261127/reward.svg)](https://make.fun/bounty/news-image-20261127?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
+[![make.fun](https://make.fun/badge/news-image-20261127.svg)](https://make.fun/competitions/news-image-20261127)
+[![rank](https://make.fun/badge/news-image-20261127/oxrhein/news-image-20261127/rank.svg)](https://make.fun/competitions/news-image-20261127)
+[![reward](https://make.fun/badge/news-image-20261127/oxrhein/news-image-20261127/reward.svg)](https://make.fun/competitions/news-image-20261127)
 
 **Friday 27 November 2026 — 36 dated stories, 9 regions, 12 map pins, a UTC timeline and a date-check audit, on one 1024×1024 page.**
 

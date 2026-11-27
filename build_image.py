@@ -2,12 +2,12 @@
 """Render the Friday 27 November 2026 world-news front page, 1024x1024 PNG.
 
 One page: masthead with the date, a drawn storm scene for the hero story
-(Macy's 100th parade postponed), a world map with story pins, a UTC
-timeline, and 35 dated stories grouped by region (36 stories in total
-including the hero). Deterministic: fixed seed, sorted data, no clock.
-Standard library + Pillow only. Fonts are discovered at run time by name
-(glob over the system font dirs); if none is found Pillow's default font
-is used, so the script never depends on one absolute font path.
+(the 100th Macy's parade postponed), a world map with story pins, a UTC
+timeline, and 35 dated stories grouped by region (36 stories in total,
+hero included). Deterministic: fixed seed, sorted data, no clock.
+Standard library + Pillow only. Fonts are looked up by file name at run
+time (DejaVu family) and fall back to Pillow's built-in default font, so
+the script never depends on one absolute font path.
 """
 import glob
 import os
@@ -36,8 +36,7 @@ FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts",
 def find_font(filename):
     """Locate a font file by name; return '' when it is not installed."""
     for base in FONT_DIRS:
-        hits = glob.glob(os.path.join(base, "**", filename),
-                         recursive=True)
+        hits = glob.glob(os.path.join(base, "**", filename), recursive=True)
         if hits:
             return sorted(hits)[0]
     return ""

@@ -4,7 +4,8 @@
 Copies the pre-rendered image.png shipped in this repository to
 $MAKEFUN_OUTPUT_DIR/entry.png, then reads the copy back and checks it is
 byte-identical to the source. Standard library only: the grader's minimal
-Python has no Pillow, so this file must never import it.
+Python has no Pillow, so this file must never import it (and never import
+build_image at run time).
 
 It never writes into the repository folder (read-only on the grader) and
 never deletes anything: the output directory is created if needed and
